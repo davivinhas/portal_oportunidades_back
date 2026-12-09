@@ -49,7 +49,7 @@ O detalhe público retorna 404 para ID inexistente, excluído ou ainda não publ
 
 Liquibase é a única forma de alterar o schema. Changesets existentes, inclusive `20260916-opportunity-crud` e `20260928-normalize-domain-enums`, foram mantidos. A coluna `version BIGINT NOT NULL DEFAULT 0` é adicionada pelo changeset versionado `20261002-opportunity-version`. Hibernate roda com `spring.jpa.hibernate.ddl-auto=validate`; o teste de integração sobe PostgreSQL 17, aplica as migrations e valida o schema ao iniciar o contexto.
 
-O starter de Security continua no projeto. O Spring Boot gera um usuário temporário e uma senha para desenvolvimento; não use essa senha em testes. Testes HTTP enviam usuários simulados com `spring-security-test`.
+A API usa autenticação própria com JWT em cookie HttpOnly, proteção CSRF e autorização por perfil e propriedade. Consulte [autenticação e sessões](authentication.md). Testes HTTP usam `spring-security-test` quando precisam simular um usuário.
 
 Com Java 21:
 

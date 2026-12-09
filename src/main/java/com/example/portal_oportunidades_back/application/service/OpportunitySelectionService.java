@@ -23,13 +23,16 @@ public class OpportunitySelectionService {
     private final OpportunityRepository opportunities;
     private final ApplicationRepository applications;
     private final Clock clock;
+    private final com.example.portal_oportunidades_back.notification.service.NotificationService notifications;
     private final SecretKeySpec confirmationKey;
 
     public OpportunitySelectionService(OpportunityRepository opportunities, ApplicationRepository applications,
-            Clock clock, @Value("${JWT_SECRET}") String secret) {
+            Clock clock, @Value("${JWT_SECRET}") String secret,
+            com.example.portal_oportunidades_back.notification.service.NotificationService notifications) {
         this.opportunities = opportunities;
         this.applications = applications;
         this.clock = clock;
+        this.notifications = notifications;
         this.confirmationKey = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
     }
 
@@ -81,6 +84,7 @@ public class OpportunitySelectionService {
             if (!selectedIds.contains(candidate.getId())) candidate.updateStatus(ApplicationStatus.REJECTED);
             else if (stage == SelectionStage.REVIEW) candidate.advanceToInterview();
             else candidate.updateStatus(ApplicationStatus.APPROVED);
+            notifications.selectionChanged(candidate);
         }
         opportunity.completeSelectionStage(clock.instant());
         return response(opportunity, candidates);

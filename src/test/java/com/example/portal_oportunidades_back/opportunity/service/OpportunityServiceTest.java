@@ -44,7 +44,8 @@ class OpportunityServiceTest {
     void setUp() {
         service = new OpportunityService(opportunities, recruiters,
                 Mappers.getMapper(OpportunityMapper.class), new OpportunityCursorCodec(),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                new com.example.portal_oportunidades_back.opportunity.query.BooleanSearchQueryParser(),
+                Clock.fixed(NOW, ZoneOffset.UTC), null, mock(com.example.portal_oportunidades_back.notification.service.NotificationService.class));
     }
 
     @Test

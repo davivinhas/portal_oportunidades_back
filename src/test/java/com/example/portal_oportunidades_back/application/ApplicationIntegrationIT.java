@@ -36,7 +36,9 @@ class ApplicationIntegrationIT {
     @Autowired com.example.portal_oportunidades_back.application.service.OpportunitySelectionService workflow;
     @Autowired OpportunityRepository opportunities;
     @Autowired OpportunityService opportunityService;
+    @Autowired com.example.portal_oportunidades_back.profile.service.RecruiterFollowService follows;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired com.example.portal_oportunidades_back.notification.service.NotificationService notifications;
     private Long studentId;
     private Long otherStudentId;
     private Long recruiterId;
@@ -244,6 +246,198 @@ class ApplicationIntegrationIT {
                     .containsExactlyInAnyOrder("CONFIRMED", "CONFLICT");
         }
         assertThat(workflow.get(recruiterId, opportunityId).stage()).isEqualTo(SelectionStage.INTERVIEW);
+    }
+
+    @Test
+    void filtersCandidatesBeforePaginationAndCombinesAllCriteria() throws Exception {
+        var first = applications.create(opportunityId, studentId);
+        applications.create(opportunityId, otherStudentId);
+        applications.create(opportunity(), studentId);
+        jdbc.sql("UPDATE app_auth.usuario SET name = 'Maria 100% Silva' WHERE id = :id").param("id", studentId).update();
+        jdbc.sql("UPDATE perfil.aluno SET curso = 'Computer Science', periodo = 4 WHERE usuario_id = :id").param("id", studentId).update();
+        jdbc.sql("UPDATE perfil.aluno SET curso = 'Computer Science', periodo = 8 WHERE usuario_id = :id").param("id", otherStudentId).update();
+        var result = applications.listCandidates(recruiterId, opportunityId, ApplicationStatus.SUBMITTED,
+                "MARIA", "science", 4, 4, 0, 1);
+        assertThat(result.totalElements()).isEqualTo(1);
+        assertThat(result.items()).singleElement().extracting(a -> a.id()).isEqualTo(first.id());
+        assertThat(applications.listCandidates(recruiterId, opportunityId, null, "100%", null, null, null, 0, 20).totalElements()).isEqualTo(1);
+        assertThat(applications.listCandidates(recruiterId, opportunityId, null, null, "science", 4, 8, 0, 1).hasNext()).isTrue();
+        assertThat(applications.listCandidates(recruiterId, opportunityId, ApplicationStatus.APPROVED, "Maria", null, null, null, 0, 20).items()).isEmpty();
+        jdbc.sql("UPDATE perfil.aluno SET periodo = NULL WHERE usuario_id = :id").param("id", studentId).update();
+        assertThat(applications.listCandidates(recruiterId, opportunityId, null, "Maria", null, 1, null, 0, 20).items()).isEmpty();
+        assertThatThrownBy(() -> applications.listCandidates(recruiterId, opportunityId, null, null, null, 8, 4, 0, 20)).isInstanceOf(BadRequestException.class);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(webContext)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
+        String endpoint = "/api/recruiters/" + recruiterId + "/opportunities/" + opportunityId + "/applications";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint).param("name", "MARIA")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(recruiterId.toString()).roles("RECRUITER")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totalElements").value(1));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint).param("semesterFrom", "0")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(recruiterId.toString()).roles("RECRUITER")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isBadRequest());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint).param("name", "Maria")
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(studentId.toString()).roles("STUDENT")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+    }
+
+    @Test
+    void selectionNoticesAreAtomicDeduplicatedAndExcludeCancellation() {
+        var first = applications.create(opportunityId, studentId);
+        var second = applications.create(opportunityId, otherStudentId);
+        var cancelledStudent = student();
+        var cancelled = applications.create(opportunityId, cancelledStudent);
+        applications.cancel(cancelledStudent, cancelled.id());
+        authenticateRecruiter();
+        workflow.closeRegistrations(recruiterId, opportunityId);
+        var review = preview(java.util.List.of(first.id()));
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            confirm(review);
+            assertThat(noticeCount(studentId)).isEqualTo(1);
+            status.setRollbackOnly();
+        });
+        assertThat(noticeCount(studentId)).isZero();
+        assertThat(noticeCount(otherStudentId)).isZero();
+        confirm(review);
+        assertThat(noticeCount(studentId)).isEqualTo(1);
+        assertThat(noticeCount(otherStudentId)).isEqualTo(1);
+        assertThat(noticeCount(cancelledStudent)).isZero();
+        assertThat(noticeKind(studentId)).isEqualTo("APPLICATION_INTERVIEW");
+        assertThat(noticeKind(otherStudentId)).isEqualTo("APPLICATION_REJECTED");
+        assertThatThrownBy(() -> confirm(review)).isInstanceOf(ConflictException.class);
+        assertThat(noticeCount(studentId)).isEqualTo(1);
+        confirm(preview(java.util.List.of(first.id())));
+        assertThat(noticeCount(studentId)).isEqualTo(2);
+        assertThat(noticeKind(studentId)).isEqualTo("APPLICATION_APPROVED");
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            var application = repository.findById(first.id()).orElseThrow();
+            notifications.selectionChanged(application);
+            notifications.selectionChanged(application);
+        });
+        assertThat(noticeCount(studentId)).isEqualTo(2);
+    }
+
+    @Test
+    void notificationApiIsPrivatePaginatedAndSupportsIdempotentReadOperations() throws Exception {
+        var first = applications.create(opportunityId, studentId);
+        applications.create(opportunityId, otherStudentId);
+        authenticateRecruiter();
+        workflow.closeRegistrations(recruiterId, opportunityId);
+        confirm(preview(java.util.List.of(first.id())));
+        confirm(preview(java.util.List.of(first.id())));
+        Long noticeId = jdbc.sql("SELECT id FROM oportunidades.notificacao WHERE usuario_id = :id ORDER BY id DESC LIMIT 1")
+                .param("id", studentId).query(Long.class).single();
+        Long otherNoticeId = jdbc.sql("SELECT id FROM oportunidades.notificacao WHERE usuario_id = :id LIMIT 1")
+                .param("id", otherStudentId).query(Long.class).single();
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(webContext)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
+        var actor = org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user(studentId.toString()).roles("STUDENT");
+        String endpoint = "/api/students/" + studentId + "/notifications";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint).param("size", "1").with(actor))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "no-store"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totalElements").value(2))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.hasNext").value(true))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[0].kind").value("APPLICATION_APPROVED"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint + "/unread-count").with(actor))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.count").value(2));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(endpoint + "/" + noticeId + "/read").with(actor))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        for (int i = 0; i < 2; i++) mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(endpoint + "/" + noticeId + "/read").with(actor)
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNoContent());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint).param("unreadOnly", "true").with(actor))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totalElements").value(1));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(endpoint + "/" + otherNoticeId + "/read").with(actor)
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(endpoint + "/read-all").with(actor)
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNoContent());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint + "/unread-count").with(actor))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.count").value(0));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/students/" + otherStudentId + "/notifications").with(actor))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint).param("size", "0").with(actor))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isBadRequest());
+    }
+
+    @Test
+    void publicationNotifiesOnlyCurrentFollowersAndPreservesPastNotices() {
+        jdbc.sql("UPDATE oportunidades.oportunidade SET status = 'DRAFT' WHERE id = :id").param("id", opportunityId).update();
+        follows.follow(studentId, recruiterId);
+        follows.follow(studentId, recruiterId);
+        follows.follow(otherStudentId, recruiterId);
+        follows.unfollow(otherStudentId, recruiterId);
+        assertThat(noticeCount(studentId)).isZero();
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            opportunityService.publish(recruiterId, opportunityId);
+            assertThat(noticeCount(studentId)).isEqualTo(1);
+            status.setRollbackOnly();
+        });
+        assertThat(noticeCount(studentId)).isZero();
+        opportunityService.publish(recruiterId, opportunityId);
+        assertThat(noticeCount(studentId)).isEqualTo(1);
+        assertThat(noticeCount(otherStudentId)).isZero();
+        assertThat(noticeKind(studentId)).isEqualTo("OPPORTUNITY_PUBLISHED");
+        follows.follow(otherStudentId, recruiterId);
+        assertThat(noticeCount(otherStudentId)).isZero();
+        assertThatThrownBy(() -> opportunityService.publish(recruiterId, opportunityId)).isInstanceOf(BusinessException.class);
+        assertThat(noticeCount(studentId)).isEqualTo(1);
+        assertThat(noticeCount(otherStudentId)).isZero();
+        follows.unfollow(studentId, recruiterId);
+        assertThat(noticeCount(studentId)).isEqualTo(1);
+        Long next = opportunity();
+        jdbc.sql("UPDATE oportunidades.oportunidade SET status = 'DRAFT' WHERE id = :id").param("id", next).update();
+        opportunityService.publish(recruiterId, next);
+        assertThat(noticeCount(studentId)).isEqualTo(1);
+        assertThat(noticeCount(otherStudentId)).isEqualTo(1);
+        authenticateStudent(studentId);
+        assertThat(notifications.list(studentId, false, 0, 20).items()).singleElement()
+                .satisfies(n -> { assertThat(n.opportunityAvailable()).isTrue(); assertThat(n.opportunityId()).isEqualTo(opportunityId); });
+        opportunityService.close(recruiterId, opportunityId);
+        assertThat(notifications.list(studentId, false, 0, 20).items().getFirst().opportunityAvailable()).isFalse();
+        opportunityService.delete(recruiterId, opportunityId);
+        assertThat(notifications.list(studentId, false, 0, 20).items()).singleElement()
+                .satisfies(n -> { assertThat(n.opportunityAvailable()).isFalse(); assertThat(n.message()).contains("Test opportunity"); });
+    }
+
+    @Test
+    void concurrentPublicationCommitsOnlyOneNoticePerFollower() throws Exception {
+        jdbc.sql("UPDATE oportunidades.oportunidade SET status = 'DRAFT' WHERE id = :id").param("id", opportunityId).update();
+        follows.follow(studentId, recruiterId);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            Callable<Boolean> publish = () -> {
+                await(start);
+                try { opportunityService.publish(recruiterId, opportunityId); return true; }
+                catch (BusinessException | org.springframework.dao.OptimisticLockingFailureException e) { return false; }
+            };
+            var first = executor.submit(publish);
+            var second = executor.submit(publish);
+            start.countDown();
+            assertThat(java.util.List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        }
+        assertThat(noticeCount(studentId)).isEqualTo(1);
+    }
+
+    private void authenticateStudent(Long id) {
+        var context = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new org.springframework.security.authentication.TestingAuthenticationToken(id.toString(), null, "ROLE_STUDENT"));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(context);
+    }
+
+    private long noticeCount(Long userId) {
+        return jdbc.sql("SELECT count(*) FROM oportunidades.notificacao WHERE usuario_id = :id")
+                .param("id", userId).query(Long.class).single();
+    }
+
+    private String noticeKind(Long userId) {
+        return jdbc.sql("SELECT kind FROM oportunidades.notificacao WHERE usuario_id = :id ORDER BY id DESC LIMIT 1")
+                .param("id", userId).query(String.class).single();
     }
 
     @BeforeEach

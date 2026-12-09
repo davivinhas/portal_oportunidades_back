@@ -47,11 +47,11 @@ class OpportunitySelectionServiceTest {
         when(applications.findAllByOpportunityIdOrderByIdAsc(1L)).thenReturn(List.of(candidate));
         when(applications.findAllForSelection(1L)).thenReturn(List.of(candidate));
         String secret = "test-selection-confirmation-secret";
-        var service = new OpportunitySelectionService(opportunities, applications, Clock.fixed(now, ZoneOffset.UTC), secret);
+        var service = new OpportunitySelectionService(opportunities, applications, Clock.fixed(now, ZoneOffset.UTC), secret, mock(com.example.portal_oportunidades_back.notification.service.NotificationService.class));
         var preview = service.preview(7L, 1L, new SelectionRequest(List.of(10L)));
         assertThat(preview.expiresAt()).isEqualTo(now.plusSeconds(300));
         var expiredService = new OpportunitySelectionService(opportunities, applications,
-                Clock.fixed(now.plusSeconds(301), ZoneOffset.UTC), secret);
+                Clock.fixed(now.plusSeconds(301), ZoneOffset.UTC), secret, mock(com.example.portal_oportunidades_back.notification.service.NotificationService.class));
         assertThatThrownBy(() -> expiredService.confirm(7L, 1L,
                 new SelectionConfirmationRequest(List.of(10L), preview.confirmationToken())))
                 .isInstanceOf(ConflictException.class);

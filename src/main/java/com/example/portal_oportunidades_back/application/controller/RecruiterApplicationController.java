@@ -49,11 +49,15 @@ public class RecruiterApplicationController {
 
     @GetMapping
     @Operation(summary = "List applications for an owned opportunity",
-            description = "Requires an authorized recruiter. Supports a status filter and zero-based pagination (size 1–100).")
+            description = "Requires an authorized recruiter. Name/course use case-insensitive literal substring matching. Filters combine with AND; semester bounds are inclusive. Unknown semesters are excluded when a bound is set. Zero-based pagination (size 1–100).")
     public ApplicationPageResponse list(@PathVariable Long recruiterId, @PathVariable Long opportunityId,
             @RequestParam(required = false) ApplicationStatus status,
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String course,
+            @RequestParam(required = false) Integer semesterFrom,
+            @RequestParam(required = false) Integer semesterTo,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return service.listCandidates(recruiterId, opportunityId, status, page, size);
+        return service.listCandidates(recruiterId, opportunityId, status, name, course, semesterFrom, semesterTo, page, size);
     }
 
 }

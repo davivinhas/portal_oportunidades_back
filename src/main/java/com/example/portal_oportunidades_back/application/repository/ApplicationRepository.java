@@ -6,7 +6,11 @@ import java.util.Optional;
 import org.springframework.data.domain.*;
 import org.springframework.data.jpa.repository.*;
 
-public interface ApplicationRepository extends JpaRepository<Application, Long> {
+public interface ApplicationRepository extends JpaRepository<Application, Long>, JpaSpecificationExecutor<Application> {
+    @Override
+    @EntityGraph(attributePaths = {"student", "student.user", "opportunity", "opportunity.recruiter"})
+    Page<Application> findAll(org.springframework.data.jpa.domain.Specification<Application> spec, Pageable pageable);
+
     @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Application a where a.opportunity.id = :opportunityId order by a.id")
     java.util.List<Application> findAllForSelection(Long opportunityId);

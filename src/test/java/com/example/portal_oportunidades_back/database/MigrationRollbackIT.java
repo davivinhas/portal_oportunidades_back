@@ -117,7 +117,7 @@ class MigrationRollbackIT {
                 VALUES (1,'Legacy review',1);
                 """);
         connection.commit();
-        liquibase.rollback(1, new Contexts(), new LabelExpression());
+        liquibase.rollback(2, new Contexts(), new LabelExpression());
         liquibase.update(new Contexts(), new LabelExpression());
         assertThat(scalar("SELECT status::text FROM oportunidades.candidatura WHERE id=1")).isEqualTo("APPROVED");
         assertThat(scalar("SELECT selection_stage FROM oportunidades.candidatura WHERE id=1")).isEqualTo("FINALIZED");
@@ -129,10 +129,32 @@ class MigrationRollbackIT {
         seedProfessorAndOpportunity();
         sql("UPDATE oportunidades.oportunidade SET selection_stage='INTERVIEW',registrations_closed_at=now()");
         connection.commit();
-        assertThatThrownBy(() -> liquibase.rollback(1, new Contexts(), new LabelExpression()))
+        assertThatThrownBy(() -> liquibase.rollback(2, new Contexts(), new LabelExpression()))
                 .hasStackTraceContaining("Selection rollback blocked");
         connection.rollback();
         assertThat(scalar("SELECT selection_stage FROM oportunidades.oportunidade")).isEqualTo("INTERVIEW");
+    }
+
+    @Test
+    void notificationRollbackProtectsDeliveredNoticesAndPreservesLegacyRows() throws Exception {
+        seedProfessorAndOpportunity();
+        sql("""
+                INSERT INTO oportunidades.notificacao
+                    (usuario_id,titulo,mensagem,data_envio,lida,criado_em,atualizado_em,event_key,kind)
+                VALUES (1,'Legacy','Legacy notice',now(),false,now(),now(),NULL,NULL),
+                       (1,'Notice','Delivered notice',now(),false,now(),now(),'event:1','APPLICATION_APPROVED');
+                """);
+        connection.commit();
+        assertThatThrownBy(() -> liquibase.rollback(1, new Contexts(), new LabelExpression()))
+                .hasStackTraceContaining("Rollback blocked: in-app notifications exist");
+        connection.rollback();
+        assertThat(scalar("SELECT count(*) FROM oportunidades.notificacao")).isEqualTo("2");
+        sql("DELETE FROM oportunidades.notificacao WHERE event_key IS NOT NULL");
+        connection.commit();
+        liquibase.rollback(1, new Contexts(), new LabelExpression());
+        assertThat(scalar("SELECT mensagem FROM oportunidades.notificacao")).isEqualTo("Legacy notice");
+        liquibase.update(new Contexts(), new LabelExpression());
+        assertThat(scalar("SELECT count(*) FROM oportunidades.notificacao")).isEqualTo("1");
     }
 
     private void seedProfessorAndOpportunity() throws Exception {

@@ -50,11 +50,13 @@ public class OpportunityService {
     private final BooleanSearchQueryParser searchQueryParser;
     private final Clock clock;
     private final CatalogItemRepository catalogs;
+    private final com.example.portal_oportunidades_back.notification.service.NotificationService notifications;
 
     @Autowired
     public OpportunityService(OpportunityRepository opportunities, RecruiterRepository recruiters,
             OpportunityMapper mapper, OpportunityCursorCodec cursorCodec,
-            BooleanSearchQueryParser searchQueryParser, Clock clock, CatalogItemRepository catalogs) {
+            BooleanSearchQueryParser searchQueryParser, Clock clock, CatalogItemRepository catalogs,
+            com.example.portal_oportunidades_back.notification.service.NotificationService notifications) {
         this.opportunities = opportunities;
         this.recruiters = recruiters;
         this.mapper = mapper;
@@ -62,17 +64,7 @@ public class OpportunityService {
         this.searchQueryParser = searchQueryParser;
         this.clock = clock;
         this.catalogs = catalogs;
-    }
-
-    public OpportunityService(OpportunityRepository opportunities, RecruiterRepository recruiters,
-            OpportunityMapper mapper, OpportunityCursorCodec cursorCodec,
-            BooleanSearchQueryParser searchQueryParser, Clock clock) {
-        this(opportunities, recruiters, mapper, cursorCodec, searchQueryParser, clock, null);
-    }
-
-    public OpportunityService(OpportunityRepository opportunities, RecruiterRepository recruiters,
-            OpportunityMapper mapper, OpportunityCursorCodec cursorCodec, Clock clock) {
-        this(opportunities, recruiters, mapper, cursorCodec, new BooleanSearchQueryParser(), clock);
+        this.notifications = notifications;
     }
 
     @Transactional
@@ -112,6 +104,7 @@ public class OpportunityService {
         Opportunity opportunity = findOwned(recruiterId, opportunityId);
         ensureAuthorized(opportunity.getRecruiter());
         opportunity.publish(clock.instant());
+        notifications.opportunityPublished(opportunity);
         return mapper.toResponse(opportunity);
     }
 

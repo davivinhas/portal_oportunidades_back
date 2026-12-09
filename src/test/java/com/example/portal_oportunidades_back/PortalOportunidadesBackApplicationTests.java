@@ -18,6 +18,9 @@ import org.springframework.test.context.ActiveProfiles;
 class PortalOportunidadesBackApplicationTests {
 
     @MockitoBean
+    private com.example.portal_oportunidades_back.notification.repository.NotificationRepository notificationRepository;
+
+    @MockitoBean
     private OpportunityRepository opportunityRepository;
 
     @MockitoBean
