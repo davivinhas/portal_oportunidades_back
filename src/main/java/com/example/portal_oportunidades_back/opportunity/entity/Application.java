@@ -14,6 +14,10 @@ import com.example.portal_oportunidades_back.exception.BusinessException;
 @Table(schema = "oportunidades", name = "candidatura", uniqueConstraints =
         @UniqueConstraint(name = "uk_application_student_opportunity", columnNames = {"aluno_id", "oportunidade_id"}))
 public class Application {
+    @Enumerated(EnumType.STRING)
+    @Column(name = "selection_stage", nullable = false, length = 20)
+    private SelectionStage selectionStage = SelectionStage.REVIEW;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
@@ -27,6 +31,9 @@ public class Application {
     @Column(name = "pontuacao_compatibilidade", precision = 5, scale = 2) private java.math.BigDecimal compatibilityScore;
 
     @UpdateTimestamp @Column(name = "atualizado_em", nullable = false) private Instant updatedAt;
+    @OneToMany(mappedBy = "application", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("changedAt ASC, id ASC")
+    private java.util.List<ApplicationStatusHistory> statusHistory = new java.util.ArrayList<>();
     protected Application() { }
 
     public Application(Student student, Opportunity opportunity, Instant appliedAt) {
@@ -36,6 +43,7 @@ public class Application {
         if (!opportunity.canReceiveApplications(appliedAt))
             throw new BusinessException("Opportunity is not receiving applications");
         this.status = ApplicationStatus.SUBMITTED;
+        statusHistory.add(new ApplicationStatusHistory(this, null, this.status));
     }
 
     public void updateStatus(ApplicationStatus next) {
@@ -45,14 +53,33 @@ public class Application {
             throw new BusinessException("Use cancellation to cancel an application");
         if (isTerminal() || next == ApplicationStatus.SUBMITTED)
             throw new BusinessException("Invalid application status transition");
+        ApplicationStatus previous = status;
         status = next;
+        if (isTerminal()) selectionStage = SelectionStage.FINALIZED;
+        statusHistory.add(new ApplicationStatusHistory(this, previous, next));
     }
 
     public void cancel() {
         if (status == ApplicationStatus.CANCELLED) return;
         if (isTerminal()) throw new BusinessException("Finalized applications cannot be cancelled");
+        ApplicationStatus previous = status;
         status = ApplicationStatus.CANCELLED;
+        selectionStage = SelectionStage.FINALIZED;
+        statusHistory.add(new ApplicationStatusHistory(this, previous, status));
     }
+
+    public void advanceToInterview() {
+        if (isTerminal() || selectionStage != SelectionStage.REVIEW)
+            throw new BusinessException("Only active applications in review can advance to interview");
+        updateStatus(ApplicationStatus.UNDER_REVIEW);
+        selectionStage = SelectionStage.INTERVIEW;
+    }
+
+    public boolean isActiveIn(SelectionStage stage) {
+        return !isTerminal() && selectionStage == stage;
+    }
+
+    public SelectionStage getSelectionStage() { return selectionStage; }
 
     private boolean isTerminal() {
         return status == ApplicationStatus.APPROVED || status == ApplicationStatus.REJECTED
@@ -67,4 +94,5 @@ public class Application {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public Long getVersion() { return version; }
+    public java.util.List<ApplicationStatusHistory> getStatusHistory() { return java.util.List.copyOf(statusHistory); }
 }

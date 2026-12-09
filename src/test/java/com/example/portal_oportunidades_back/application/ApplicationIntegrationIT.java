@@ -21,15 +21,19 @@ import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import static org.assertj.core.api.Assertions.*;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("integration-test")
 @Testcontainers
 class ApplicationIntegrationIT {
     @Container @ServiceConnection
     static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17-alpine");
     @Autowired JdbcClient jdbc;
+    @org.springframework.boot.test.web.server.LocalServerPort int serverPort;
+    @Autowired org.springframework.security.oauth2.jwt.JwtEncoder jwtEncoder;
+    @Autowired org.springframework.web.context.WebApplicationContext webContext;
     @Autowired ApplicationService applications;
     @Autowired ApplicationRepository repository;
+    @Autowired com.example.portal_oportunidades_back.application.service.OpportunitySelectionService workflow;
     @Autowired OpportunityRepository opportunities;
     @Autowired OpportunityService opportunityService;
     @Autowired PlatformTransactionManager transactions;
@@ -37,6 +41,210 @@ class ApplicationIntegrationIT {
     private Long otherStudentId;
     private Long recruiterId;
     private Long opportunityId;
+
+    @Test
+    void recruiterCandidateListIncludesOrderedExperiencesAndEmptyLists() throws Exception {
+        applications.create(opportunityId, studentId);
+        applications.create(opportunityId, otherStudentId);
+        jdbc.sql("""
+                INSERT INTO perfil.experiencia_profissional
+                    (aluno_id,cargo,organizacao,data_inicio,data_fim,atual,descricao,criado_em,atualizado_em)
+                VALUES (:student,'Earlier role','Earlier organization',DATE '2020-01-01',DATE '2021-01-01',false,'Earlier details',now(),now()),
+                       (:student,'Recent role','Recent organization',DATE '2022-01-01',NULL,true,'Recent details',now(),now())
+                """).param("student", studentId).update();
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(webContext)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
+        String endpoint = "/api/recruiters/" + recruiterId + "/opportunities/" + opportunityId + "/applications";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(endpoint)
+                        .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors
+                                .user(recruiterId.toString()).roles("RECRUITER")))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items.length()").value(2))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[0].studentId").value(otherStudentId))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[0].candidate.experiences").isEmpty())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].studentId").value(studentId))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.experiences.length()").value(2))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.experiences[0].position").value("Recent role"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.experiences[0].organization").value("Recent organization"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.experiences[0].startDate").value("2022-01-01"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.experiences[0].current").value(true))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.experiences[0].description").value("Recent details"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.experiences[1].position").value("Earlier role"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.phone").doesNotExist())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.items[1].candidate.registrationNumber").doesNotExist());
+        var page = applications.listCandidates(recruiterId, opportunityId, null, 0, 1);
+        assertThat(page.totalElements()).isEqualTo(2);
+        assertThat(page.hasNext()).isTrue();
+        assertThat(page.items().getFirst().candidate().experiences()).isEmpty();
+        assertThat(applications.listCandidates(recruiterId, opportunityId, null, 1, 1)
+                .items().getFirst().candidate().experiences()).extracting(item -> item.position())
+                .containsExactly("Recent role", "Earlier role");
+    }
+
+    @Test
+    void realHttpSecurityPreservesForbiddenForAuthenticatedStudent() throws Exception {
+        var claims = org.springframework.security.oauth2.jwt.JwtClaimsSet.builder().issuer("linkedufma")
+                .subject(studentId.toString()).issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build();
+        var token = jwtEncoder.encode(org.springframework.security.oauth2.jwt.JwtEncoderParameters.from(
+                org.springframework.security.oauth2.jwt.JwsHeader.with(org.springframework.security.oauth2.jose.jws.MacAlgorithm.HS256).build(), claims)).getTokenValue();
+        var uri = java.net.URI.create("http://localhost:" + serverPort + "/api/recruiters/" + recruiterId + "/opportunities/" + opportunityId + "/selection");
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            var forbidden = client.send(java.net.http.HttpRequest.newBuilder(uri).header("Cookie", "access_token=" + token).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding());
+            assertThat(forbidden.statusCode()).isEqualTo(403);
+            var anonymous = client.send(java.net.http.HttpRequest.newBuilder(uri).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.discarding());
+            assertThat(anonymous.statusCode()).isEqualTo(401);
+        }
+    }
+
+    @AfterEach
+    void clearAuthentication() { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+
+    private void authenticateRecruiter() {
+        var context = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new org.springframework.security.authentication.TestingAuthenticationToken(
+                recruiterId.toString(), null, "ROLE_RECRUITER"));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(context);
+    }
+
+    private com.example.portal_oportunidades_back.application.dto.SelectionPreviewResponse preview(java.util.List<Long> ids) {
+        return workflow.preview(recruiterId, opportunityId,
+                new com.example.portal_oportunidades_back.application.dto.SelectionRequest(ids));
+    }
+
+    private com.example.portal_oportunidades_back.application.dto.SelectionProcessResponse confirm(
+            com.example.portal_oportunidades_back.application.dto.SelectionPreviewResponse preview) {
+        return workflow.confirm(recruiterId, opportunityId,
+                new com.example.portal_oportunidades_back.application.dto.SelectionConfirmationRequest(
+                        preview.selected().stream().map(row -> row.applicationId()).toList(), preview.confirmationToken()));
+    }
+
+    @Test
+    void completesReviewAndInterviewWithStudentTrackingAndPreservedTerminalResults() {
+        authenticateRecruiter();
+        var selected = applications.create(opportunityId, studentId);
+        var rejected = applications.create(opportunityId, otherStudentId);
+        var cancelledStudent = student();
+        var cancelled = applications.create(opportunityId, cancelledStudent);
+        applications.cancel(cancelledStudent, cancelled.id());
+        assertThatThrownBy(() -> preview(java.util.List.of(selected.id()))).isInstanceOf(BusinessException.class);
+        workflow.closeRegistrations(recruiterId, opportunityId);
+        assertThat(opportunityService.getOwned(recruiterId, opportunityId).status()).isEqualTo(OpportunityStatus.PUBLISHED);
+        assertThatThrownBy(() -> applications.create(opportunityId, student())).isInstanceOf(BusinessException.class);
+        var review = preview(java.util.List.of(selected.id()));
+        assertThat(review.selected()).extracting(row -> row.applicationId()).containsExactly(selected.id());
+        assertThat(review.rejected()).extracting(row -> row.applicationId()).containsExactly(rejected.id());
+        assertThat(applications.getOwned(studentId, selected.id()).selectionStage()).isEqualTo(SelectionStage.REVIEW);
+        assertThat(confirm(review).stage()).isEqualTo(SelectionStage.INTERVIEW);
+        assertThat(applications.getOwned(studentId, selected.id()).selectionStage()).isEqualTo(SelectionStage.INTERVIEW);
+        assertThat(applications.getOwned(otherStudentId, rejected.id()).status()).isEqualTo(ApplicationStatus.REJECTED);
+        assertThat(applications.getOwned(cancelledStudent, cancelled.id()).status()).isEqualTo(ApplicationStatus.CANCELLED);
+        var tracking = applications.getSelection(studentId, selected.id());
+        assertThat(tracking.stages()).containsExactly(SelectionStage.REVIEW, SelectionStage.INTERVIEW, SelectionStage.FINALIZED);
+        assertThat(tracking.stage()).isEqualTo(SelectionStage.INTERVIEW);
+        assertThatThrownBy(() -> applications.getSelection(otherStudentId, selected.id())).isInstanceOf(ResourceNotFoundException.class);
+        var result = confirm(preview(java.util.List.of(selected.id())));
+        assertThat(result.stage()).isEqualTo(SelectionStage.FINALIZED);
+        assertThat(applications.getOwned(studentId, selected.id()).status()).isEqualTo(ApplicationStatus.APPROVED);
+        assertThat(applications.getOwned(studentId, selected.id()).selectionStage()).isEqualTo(SelectionStage.FINALIZED);
+        assertThat(opportunityService.getOwned(recruiterId, opportunityId).status()).isEqualTo(OpportunityStatus.CLOSED);
+        assertThatThrownBy(() -> confirm(review)).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void selectionIncludesCandidatesOutsideTheDisplayedPage() {
+        authenticateRecruiter();
+        var selected = applications.create(opportunityId, studentId);
+        for (int i = 0; i < 21; i++) applications.create(opportunityId, student());
+        workflow.closeRegistrations(recruiterId, opportunityId);
+        var preview = preview(java.util.List.of(selected.id()));
+        assertThat(preview.rejected()).hasSize(21);
+        confirm(preview);
+        assertThat(jdbc.sql("SELECT count(*) FROM oportunidades.candidatura WHERE oportunidade_id=:id AND status='REJECTED'")
+                .param("id", opportunityId).query(Long.class).single()).isEqualTo(21);
+    }
+
+    @Test
+    void changedCandidateInvalidatesConfirmationWithoutPartiallyAdvancingOthers() {
+        authenticateRecruiter();
+        var first = applications.create(opportunityId, studentId);
+        var second = applications.create(opportunityId, otherStudentId);
+        workflow.closeRegistrations(recruiterId, opportunityId);
+        var preview = preview(java.util.List.of(first.id()));
+        applications.cancel(otherStudentId, second.id());
+        assertThatThrownBy(() -> confirm(preview)).isInstanceOf(ConflictException.class);
+        assertThat(applications.getOwned(studentId, first.id()).selectionStage()).isEqualTo(SelectionStage.REVIEW);
+        assertThat(workflow.get(recruiterId, opportunityId).stage()).isEqualTo(SelectionStage.REVIEW);
+    }
+
+    @Test
+    void emptySelectionRejectsAllAndFinalizedCandidatesCannotBeSelected() {
+        authenticateRecruiter();
+        var first = applications.create(opportunityId, studentId);
+        workflow.closeRegistrations(recruiterId, opportunityId);
+        var preview = preview(java.util.List.of());
+        assertThat(preview.selected()).isEmpty();
+        assertThat(preview.rejected()).hasSize(1);
+        confirm(preview);
+        assertThat(applications.getOwned(studentId, first.id()).status()).isEqualTo(ApplicationStatus.REJECTED);
+        assertThatThrownBy(() -> preview(java.util.List.of(first.id()))).isInstanceOf(BadRequestException.class);
+        assertThat(confirm(preview(java.util.List.of())).stage()).isEqualTo(SelectionStage.FINALIZED);
+    }
+
+    @Test
+    void expiredPeriodAllowsReviewButForgedOrChangedConfirmationDoesNot() {
+        authenticateRecruiter();
+        var first = applications.create(opportunityId, studentId);
+        jdbc.sql("UPDATE oportunidades.oportunidade SET fim_inscricoes=now()-interval '1 second' WHERE id=:id")
+                .param("id", opportunityId).update();
+        var preview = preview(java.util.List.of(first.id()));
+        assertThatThrownBy(() -> workflow.confirm(recruiterId, opportunityId,
+                new com.example.portal_oportunidades_back.application.dto.SelectionConfirmationRequest(java.util.List.of(), preview.confirmationToken())))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> workflow.confirm(recruiterId, opportunityId,
+                new com.example.portal_oportunidades_back.application.dto.SelectionConfirmationRequest(java.util.List.of(first.id()), "1.invalid")))
+                .isInstanceOf(ConflictException.class);
+        confirm(preview);
+    }
+
+    @Test
+    void rejectsForeignOrDuplicateCandidatesAndUnauthorizedRecruiters() {
+        authenticateRecruiter();
+        var first = applications.create(opportunityId, studentId);
+        var foreign = applications.create(opportunity(), otherStudentId);
+        workflow.closeRegistrations(recruiterId, opportunityId);
+        assertThatThrownBy(() -> preview(java.util.List.of(foreign.id()))).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> preview(java.util.List.of(first.id(), first.id()))).isInstanceOf(BadRequestException.class);
+        jdbc.sql("UPDATE perfil.recrutador SET autorizado=false WHERE usuario_id=:id").param("id", recruiterId).update();
+        assertThatThrownBy(() -> preview(java.util.List.of(first.id()))).isInstanceOf(ForbiddenOperationException.class);
+    }
+
+    @Test
+    void concurrentConfirmationsConcludeTheStageExactlyOnce() throws Exception {
+        authenticateRecruiter();
+        var first = applications.create(opportunityId, studentId);
+        workflow.closeRegistrations(recruiterId, opportunityId);
+        var preview = preview(java.util.List.of(first.id()));
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Callable<String> attempt = () -> {
+                authenticateRecruiter();
+                try {
+                    await(start);
+                    confirm(preview);
+                    return "CONFIRMED";
+                } catch (ConflictException exception) { return "CONFLICT"; }
+                finally { clearAuthentication(); }
+            };
+            var firstAttempt = executor.submit(attempt);
+            var secondAttempt = executor.submit(attempt);
+            start.countDown();
+            assertThat(java.util.List.of(firstAttempt.get(15, TimeUnit.SECONDS), secondAttempt.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("CONFIRMED", "CONFLICT");
+        }
+        assertThat(workflow.get(recruiterId, opportunityId).stage()).isEqualTo(SelectionStage.INTERVIEW);
+    }
 
     @BeforeEach
     void createProfilesAndOpportunity() {

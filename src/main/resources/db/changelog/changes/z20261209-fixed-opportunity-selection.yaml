@@ -1,0 +1,32 @@
+databaseChangeLog:
+  - changeSet:
+      id: 20261209-fixed-opportunity-selection
+      author: backend-team
+      changes:
+        - sql:
+            sql: |
+              ALTER TABLE oportunidades.oportunidade ADD COLUMN selection_stage VARCHAR(20) NOT NULL DEFAULT 'REVIEW';
+              ALTER TABLE oportunidades.oportunidade ADD COLUMN registrations_closed_at TIMESTAMPTZ;
+              ALTER TABLE oportunidades.candidatura ADD COLUMN selection_stage VARCHAR(20) NOT NULL DEFAULT 'REVIEW';
+              UPDATE oportunidades.candidatura SET selection_stage = 'FINALIZED' WHERE status::text IN ('APPROVED','REJECTED','CANCELLED');
+              ALTER TABLE oportunidades.oportunidade ADD CONSTRAINT ck_opportunity_selection_stage CHECK (selection_stage IN ('REVIEW','INTERVIEW','FINALIZED'));
+              ALTER TABLE oportunidades.candidatura ADD CONSTRAINT ck_application_selection_stage CHECK (
+                (status::text IN ('APPROVED','REJECTED','CANCELLED') AND selection_stage = 'FINALIZED') OR
+                (status::text IN ('SUBMITTED','UNDER_REVIEW') AND selection_stage IN ('REVIEW','INTERVIEW')));
+              CREATE INDEX idx_application_opportunity_selection ON oportunidades.candidatura(oportunidade_id, selection_stage, id);
+      rollback:
+        - sql:
+            splitStatements: false
+            sql: |
+              DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM oportunidades.oportunidade WHERE selection_stage <> 'REVIEW')
+                  OR EXISTS (SELECT 1 FROM oportunidades.candidatura WHERE selection_stage = 'INTERVIEW') THEN
+                  RAISE EXCEPTION 'Selection rollback blocked: progressed selection data requires an explicit recovery plan';
+                END IF;
+              END $$;
+              DROP INDEX oportunidades.idx_application_opportunity_selection;
+              ALTER TABLE oportunidades.candidatura DROP CONSTRAINT ck_application_selection_stage;
+              ALTER TABLE oportunidades.candidatura DROP COLUMN selection_stage;
+              ALTER TABLE oportunidades.oportunidade DROP CONSTRAINT ck_opportunity_selection_stage;
+              ALTER TABLE oportunidades.oportunidade DROP COLUMN selection_stage;
+              ALTER TABLE oportunidades.oportunidade DROP COLUMN registrations_closed_at;

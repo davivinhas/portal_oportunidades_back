@@ -47,10 +47,10 @@ class RecruiterControllerTest {
                         .with(user("test-recruiter"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"type":"COMPANY","organizationName":""}
-                                """))
+                                {"type":"COMPANY","organizationName":"Company","website":"%s"}
+                                """.formatted("x".repeat(256))))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.fieldErrors.organizationName").exists());
+                .andExpect(jsonPath("$.fieldErrors.website").exists());
     }
 
     @Test
@@ -67,4 +67,24 @@ class RecruiterControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("PROFESSOR"));
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"COMPANY", "ACADEMIC_LEAGUE", "UNIVERSITY_DEPARTMENT", "OTHER", "CUSTOM_TYPE"})
+    void requiresOrganizationForNonProfessorTypes(String type) throws Exception {
+        mockMvc.perform(put("/api/recruiters/10/profile")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"type\":\"" + type + "\",\"organizationName\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.organizationNameValid").value(
+                        "Organization name is required unless recruiter type is PROFESSOR"));
+        org.mockito.Mockito.verifyNoInteractions(service);
+    }
+
+    @Test
+    void professorMayOmitOrganization() throws Exception {
+        mockMvc.perform(put("/api/recruiters/10/profile")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"type\":\"PROFESSOR\"}"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(service).updateProfile(org.mockito.ArgumentMatchers.eq(10L), any());
+    }
+
 }

@@ -6,4 +6,5 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ProfessionalExperienceRepository extends JpaRepository<ProfessionalExperience, Long> {
     List<ProfessionalExperience> findAllByStudentIdOrderByStartDateDescIdAsc(Long studentId);
+    List<ProfessionalExperience> findAllByStudentIdInOrderByStartDateDescIdAsc(java.util.Collection<Long> studentIds);
 }

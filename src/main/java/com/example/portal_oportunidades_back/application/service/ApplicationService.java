@@ -8,6 +8,11 @@ import com.example.portal_oportunidades_back.opportunity.entity.*;
 import com.example.portal_oportunidades_back.opportunity.repository.OpportunityRepository;
 import com.example.portal_oportunidades_back.profile.repository.StudentRepository;
 import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import com.example.portal_oportunidades_back.profile.entity.ProfessionalExperience;
+import com.example.portal_oportunidades_back.profile.repository.ProfessionalExperienceRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
@@ -21,14 +26,17 @@ public class ApplicationService {
     private final OpportunityRepository opportunities;
     private final ApplicationMapper mapper;
     private final Clock clock;
+    private final ProfessionalExperienceRepository experiences;
 
     public ApplicationService(ApplicationRepository applications, StudentRepository students,
-            OpportunityRepository opportunities, ApplicationMapper mapper, Clock clock) {
+            OpportunityRepository opportunities, ApplicationMapper mapper, Clock clock,
+            ProfessionalExperienceRepository experiences) {
         this.applications = applications;
         this.students = students;
         this.opportunities = opportunities;
         this.mapper = mapper;
         this.clock = clock;
+        this.experiences = experiences;
     }
 
     @Transactional
@@ -72,11 +80,55 @@ public class ApplicationService {
         return mapper.toResponse(findOwned(studentId, applicationId));
     }
 
+    public ApplicationSelectionResponse getSelection(Long studentId, Long applicationId) {
+        ensureStudentExists(studentId);
+        var application = findOwned(studentId, applicationId);
+        return new ApplicationSelectionResponse(application.getSelectionStage(), application.getStatus(),
+                application.getOpportunity().getSelectionStage(), List.of(SelectionStage.values()));
+    }
+
     @Transactional
     public void cancel(Long studentId, Long applicationId) {
         ensureStudentExists(studentId);
         Application application = findOwned(studentId, applicationId);
         application.cancel();
+    }
+
+    public ApplicationPageResponse listCandidates(Long recruiterId, Long opportunityId,
+            ApplicationStatus status, int page, int size) {
+        if (page < 0 || size < 1 || size > 100)
+            throw new BadRequestException("Page must be non-negative and size must be between 1 and 100");
+        ensureRecruiterCanManage(recruiterId, opportunityId);
+        var pageable = PageRequest.of(page, size, Sort.by(Sort.Order.desc("appliedAt"), Sort.Order.desc("id")));
+        Page<Application> result = status == null ? applications.findAllByOpportunityId(opportunityId, pageable)
+                : applications.findAllByOpportunityIdAndStatus(opportunityId, status, pageable);
+        List<Long> studentIds = result.getContent().stream().map(item -> item.getStudent().getId()).distinct().toList();
+        Map<Long, List<ProfessionalExperience>> byStudent = studentIds.isEmpty() ? Map.of()
+                : experiences.findAllByStudentIdInOrderByStartDateDescIdAsc(studentIds).stream()
+                        .collect(Collectors.groupingBy(item -> item.getStudent().getId()));
+        return new ApplicationPageResponse(result.getContent().stream()
+                .map(item -> mapper.toResponseWithExperiences(item,
+                        byStudent.getOrDefault(item.getStudent().getId(), List.of()))).toList(),
+                result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages(), result.hasNext());
+    }
+
+    @Transactional
+    public ApplicationResponse updateStatus(Long recruiterId, Long opportunityId, Long applicationId,
+            ApplicationStatus status) {
+        ensureRecruiterCanManage(recruiterId, opportunityId);
+        Application application = applications.findByIdAndOpportunityId(applicationId, opportunityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Application not found"));
+        application.updateStatus(status);
+        return mapper.toResponse(application);
+    }
+
+    private void ensureRecruiterCanManage(Long recruiterId, Long opportunityId) {
+        Opportunity opportunity = opportunities.findByIdAndDeletedAtIsNull(opportunityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Opportunity not found: " + opportunityId));
+        if (!opportunity.belongsTo(recruiterId))
+            throw new ForbiddenOperationException("Opportunity does not belong to recruiter: " + recruiterId);
+        if (!opportunity.getRecruiter().isAuthorized())
+            throw new ForbiddenOperationException("Recruiter is not authorized to manage candidates");
     }
 
     private Application findOwned(Long studentId, Long applicationId) {

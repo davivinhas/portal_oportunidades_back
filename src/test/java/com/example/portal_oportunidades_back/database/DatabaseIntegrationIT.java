@@ -55,7 +55,7 @@ class DatabaseIntegrationIT {
         jdbcClient.sql("""
                         INSERT INTO perfil.recrutador
                             (usuario_id, tipo, nome_organizacao, autorizado, criado_em, atualizado_em)
-                        VALUES (:id, CAST('COMPANY' AS perfil.tipo_recrutador), 'Integration Organization', true, now(), now())
+                        VALUES (:id, 'COMPANY', 'Integration Organization', true, now(), now())
                         """)
                 .param("id", recruiterId).update();
     }
@@ -90,6 +90,8 @@ class DatabaseIntegrationIT {
         create("Research Java 100X assistant");
         opportunityService.publish(recruiterId, first.id());
         opportunityService.publish(recruiterId, second.id());
+        // The jOOQ search reads SQL directly and cannot flush pending JPA publications.
+        opportunityRepository.flush();
 
         OpportunityFilter filter = new OpportunityFilter("java 100%", OpportunityModality.INTERNSHIP,
                 OpportunityStatus.PUBLISHED, recruiterId);

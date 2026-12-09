@@ -21,7 +21,7 @@ class RecruiterTest {
 
     @Test
     void shouldRejectBlankOrganizationName() {
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(com.example.portal_oportunidades_back.exception.BadRequestException.class,
                 () -> new Recruiter(mock(User.class), RecruiterType.COMPANY, " ", true));
     }
 }
