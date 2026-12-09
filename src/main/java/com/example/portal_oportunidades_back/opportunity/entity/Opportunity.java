@@ -77,6 +77,13 @@ public class Opportunity {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "selection_stage", nullable = false, length = 20)
+    private SelectionStage selectionStage = SelectionStage.REVIEW;
+
+    @Column(name = "registrations_closed_at")
+    private Instant registrationsClosedAt;
+
     @Version
     @Column(name = "versao", nullable = false)
     private Long version;
@@ -141,8 +148,39 @@ public class Opportunity {
     }
 
     public boolean canReceiveApplications(Instant at) {
-        return isPubliclyAvailable() && !at.isBefore(registrationStartsAt) && !at.isAfter(registrationEndsAt);
+        return isPubliclyAvailable() && registrationsClosedAt == null && selectionStage == SelectionStage.REVIEW && !at.isBefore(registrationStartsAt) && !at.isAfter(registrationEndsAt);
     }
+
+    public void closeRegistrations(Instant now) {
+        requireNotDeleted();
+        if (status != OpportunityStatus.PUBLISHED && status != OpportunityStatus.CLOSED)
+            throw new BusinessException("Only published opportunities can close registrations");
+        if (registrationsClosedAt == null) registrationsClosedAt = timestamp(now);
+    }
+
+    public boolean registrationsAreClosed(Instant now) {
+        return registrationsClosedAt != null || !registrationEndsAt.isAfter(now)
+                || status == OpportunityStatus.CLOSED || selectionStage != SelectionStage.REVIEW;
+    }
+
+    public void completeSelectionStage(Instant now) {
+        requireNotDeleted();
+        if (status != OpportunityStatus.PUBLISHED && status != OpportunityStatus.CLOSED)
+            throw new BusinessException("Only published opportunities can conduct selection");
+        if (selectionStage == SelectionStage.FINALIZED)
+            throw new BusinessException("Selection is already finalized");
+        if (selectionStage == SelectionStage.REVIEW) {
+            if (!registrationsAreClosed(now)) throw new BusinessException("Close registrations before concluding review");
+            closeRegistrations(now);
+            selectionStage = SelectionStage.INTERVIEW;
+        } else {
+            selectionStage = SelectionStage.FINALIZED;
+            close(now);
+        }
+    }
+
+    public SelectionStage getSelectionStage() { return selectionStage; }
+    public Instant getRegistrationsClosedAt() { return registrationsClosedAt; }
 
     private void apply(OpportunityDetails details) {
         Objects.requireNonNull(details, "details must not be null");

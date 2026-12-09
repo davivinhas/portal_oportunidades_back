@@ -149,7 +149,7 @@ When an entity is loaded through a repository inside a transactional service met
 
 ### Application Status
 
-Applications use a fixed `ApplicationStatus` enum. The MVP does not support recruiter-defined selection stages per opportunity.
+Applications use a fixed `ApplicationStatus` enum. The MVP uses fixed selection stages per opportunity: REVIEW, INTERVIEW, FINALIZED. Recruiters cannot customize the stages in this version.
 
 Suggested values:
 
@@ -157,14 +157,19 @@ Suggested values:
 SUBMITTED,
 UNDER_REVIEW,
 APPROVED,
-REJECTED
+REJECTED,
+CANCELLED
 ```
 
 - Recruiters update the current application status.
 - Students can view the current status.
 - Terminal statuses must not change unless an explicit business rule is added.
-- Do not create a `SelectionStage` or `ApplicationStage` entity.
-- Do not create status history unless explicitly requested.
+- Use the fixed `SelectionStage` enum; do not create editable stage catalogs.
+- New applications start in REVIEW. Concluding review advances selected candidates to INTERVIEW and rejects other active candidates in REVIEW.
+- Concluding interview approves selected candidates and rejects other active candidates in INTERVIEW. Terminal results display Approved, Rejected or Cancelled without a Finalized prefix.
+- Review can only conclude after registrations close or expire. Closing registrations must leave selection available.
+- Stage completion requires a signed five-minute preview covering all active candidates, across all pages. Reject stale confirmations with HTTP 409 and apply all changes atomically.
+- Preserve existing status history and legacy custom-stage records. Do not expose the retired per-candidate stage editor or individual status mutation endpoint.
 
 ## Persistence and Migrations
 

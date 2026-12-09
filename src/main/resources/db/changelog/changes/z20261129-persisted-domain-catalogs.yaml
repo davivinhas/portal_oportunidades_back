@@ -36,9 +36,20 @@ databaseChangeLog:
               DROP TYPE perfil.tipo_recrutador;
       rollback:
         - sql:
+            splitStatements: false
             sql: |
+              DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM oportunidades.oportunidade WHERE modalidade NOT IN
+                    ('INTERNSHIP','SCIENTIFIC_INITIATION','TECHNOLOGICAL_INITIATION','EXTENSION','SCHOLARSHIP','OTHER'))
+                  OR EXISTS (SELECT 1 FROM perfil.recrutador WHERE tipo NOT IN
+                    ('COMPANY','PROFESSOR','ACADEMIC_LEAGUE','UNIVERSITY_DEPARTMENT','OTHER')) THEN
+                  RAISE EXCEPTION 'Catalog rollback blocked: map custom codes in opportunities and recruiters to legacy codes before retrying';
+                END IF;
+              END $$;
+              ALTER TABLE perfil.recrutador DROP CONSTRAINT ck_recruiter_organization_required;
               CREATE TYPE oportunidades.modalidade_oportunidade AS ENUM ('INTERNSHIP','SCIENTIFIC_INITIATION','TECHNOLOGICAL_INITIATION','EXTENSION','SCHOLARSHIP','OTHER');
               CREATE TYPE perfil.tipo_recrutador AS ENUM ('COMPANY','PROFESSOR','ACADEMIC_LEAGUE','UNIVERSITY_DEPARTMENT','OTHER');
               ALTER TABLE oportunidades.oportunidade ALTER COLUMN modalidade TYPE oportunidades.modalidade_oportunidade USING modalidade::oportunidades.modalidade_oportunidade;
               ALTER TABLE perfil.recrutador ALTER COLUMN tipo TYPE perfil.tipo_recrutador USING tipo::perfil.tipo_recrutador;
+              ALTER TABLE perfil.recrutador ADD CONSTRAINT ck_recruiter_organization_required CHECK (tipo = 'PROFESSOR' OR nome_organizacao IS NOT NULL);
               DROP TABLE catalogo.item;

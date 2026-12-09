@@ -1,7 +1,7 @@
 package com.example.portal_oportunidades_back.profile.dto;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Size;
 
 public record RecruiterUpdateRequest(
@@ -12,4 +12,9 @@ public record RecruiterUpdateRequest(
         @Size(max = 255) String website
 ) {
     public RecruiterUpdateRequest(String type, String organizationName) { this(type, organizationName, null, null, null); }
+
+    @AssertTrue(message = "Organization name is required unless recruiter type is PROFESSOR")
+    public boolean isOrganizationNameValid() {
+        return "PROFESSOR".equals(type) || (organizationName != null && !organizationName.isBlank());
+    }
 }

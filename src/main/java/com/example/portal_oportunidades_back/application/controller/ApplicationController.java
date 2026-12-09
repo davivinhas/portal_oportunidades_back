@@ -47,6 +47,14 @@ public class ApplicationController {
     }
 
     @PreAuthorize("hasRole('STUDENT') and authentication.name == #studentId.toString()")
+    @GetMapping("/api/students/{studentId}/applications/{applicationId}/selection")
+    @Operation(summary = "Get the fixed selection stages and the student's current stage and result")
+    public ResponseEntity<ApplicationSelectionResponse> selection(@PathVariable Long studentId, @PathVariable Long applicationId) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(service.getSelection(studentId, applicationId));
+    }
+
+    @PreAuthorize("hasRole('STUDENT') and authentication.name == #studentId.toString()")
     @PostMapping("/api/students/{studentId}/applications/{applicationId}/cancel")
     @Operation(summary = "Cancel an application",
             description = "Allowed while SUBMITTED or UNDER_REVIEW; repeat cancellation returns 204. Preserves the record.")

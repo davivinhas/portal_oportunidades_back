@@ -51,3 +51,30 @@ reviewed changelog, then apply it only after team approval:
 
 Never use `liquibase:clean` against shared or Supabase databases. Never change the identity of an
 already applied changeset; add a new versioned changeset instead.
+
+## Rolling back the November profile and catalog changes
+
+The rollback definitions for `20261128-opportunity-area-recruiter-profile` and
+`20261129-persisted-domain-catalogs` restore the previous search vector and its GIN
+index. Their forward SQL and changeset identities are unchanged.
+
+When rolling back profiles, organization names are never invented for professors.
+The old NOT NULL restriction is restored only when no organization name is null;
+otherwise the column remains nullable to preserve existing records. Reapplying the
+migrations is supported in either case.
+
+Catalog rollback cannot represent custom codes in the previous fixed enums. It
+therefore stops before converting columns or dropping catalogs if any opportunity
+or recruiter still uses such a code. Review and explicitly map those records to
+legacy codes before retrying; the rollback does not silently replace values.
+
+`MigrationRollbackIT` exercises rollback and reapplication using disposable databases,
+including profiles without organizations and rollback refusal for custom codes in use.
+
+## Fixed selection workflow migration
+
+`20261209-fixed-opportunity-selection` is additive. It preserves the old custom-stage
+table and status history, initializes terminal applications as FINALIZED and active
+applications as REVIEW. Previously recorded custom names do not imply completed
+interviews and are not converted into progress. Rollback refuses to discard an
+opportunity that progressed beyond REVIEW or a candidate currently in INTERVIEW.

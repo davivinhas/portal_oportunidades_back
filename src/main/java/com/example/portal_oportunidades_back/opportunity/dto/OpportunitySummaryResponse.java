@@ -15,6 +15,8 @@ public record OpportunitySummaryResponse(
         Instant registrationEndsAt,
         OpportunityStatus status,
         Instant createdAt,
-        Long recruiterId
+        Long recruiterId,
+        com.example.portal_oportunidades_back.opportunity.entity.SelectionStage selectionStage,
+        Instant registrationsClosedAt
 ) {
 }

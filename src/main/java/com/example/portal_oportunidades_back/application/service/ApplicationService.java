@@ -8,6 +8,11 @@ import com.example.portal_oportunidades_back.opportunity.entity.*;
 import com.example.portal_oportunidades_back.opportunity.repository.OpportunityRepository;
 import com.example.portal_oportunidades_back.profile.repository.StudentRepository;
 import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import com.example.portal_oportunidades_back.profile.entity.ProfessionalExperience;
+import com.example.portal_oportunidades_back.profile.repository.ProfessionalExperienceRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
@@ -21,14 +26,17 @@ public class ApplicationService {
     private final OpportunityRepository opportunities;
     private final ApplicationMapper mapper;
     private final Clock clock;
+    private final ProfessionalExperienceRepository experiences;
 
     public ApplicationService(ApplicationRepository applications, StudentRepository students,
-            OpportunityRepository opportunities, ApplicationMapper mapper, Clock clock) {
+            OpportunityRepository opportunities, ApplicationMapper mapper, Clock clock,
+            ProfessionalExperienceRepository experiences) {
         this.applications = applications;
         this.students = students;
         this.opportunities = opportunities;
         this.mapper = mapper;
         this.clock = clock;
+        this.experiences = experiences;
     }
 
     @Transactional
@@ -72,6 +80,13 @@ public class ApplicationService {
         return mapper.toResponse(findOwned(studentId, applicationId));
     }
 
+    public ApplicationSelectionResponse getSelection(Long studentId, Long applicationId) {
+        ensureStudentExists(studentId);
+        var application = findOwned(studentId, applicationId);
+        return new ApplicationSelectionResponse(application.getSelectionStage(), application.getStatus(),
+                application.getOpportunity().getSelectionStage(), List.of(SelectionStage.values()));
+    }
+
     @Transactional
     public void cancel(Long studentId, Long applicationId) {
         ensureStudentExists(studentId);
@@ -87,7 +102,13 @@ public class ApplicationService {
         var pageable = PageRequest.of(page, size, Sort.by(Sort.Order.desc("appliedAt"), Sort.Order.desc("id")));
         Page<Application> result = status == null ? applications.findAllByOpportunityId(opportunityId, pageable)
                 : applications.findAllByOpportunityIdAndStatus(opportunityId, status, pageable);
-        return new ApplicationPageResponse(result.getContent().stream().map(mapper::toResponse).toList(),
+        List<Long> studentIds = result.getContent().stream().map(item -> item.getStudent().getId()).distinct().toList();
+        Map<Long, List<ProfessionalExperience>> byStudent = studentIds.isEmpty() ? Map.of()
+                : experiences.findAllByStudentIdInOrderByStartDateDescIdAsc(studentIds).stream()
+                        .collect(Collectors.groupingBy(item -> item.getStudent().getId()));
+        return new ApplicationPageResponse(result.getContent().stream()
+                .map(item -> mapper.toResponseWithExperiences(item,
+                        byStudent.getOrDefault(item.getStudent().getId(), List.of()))).toList(),
                 result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages(), result.hasNext());
     }
 

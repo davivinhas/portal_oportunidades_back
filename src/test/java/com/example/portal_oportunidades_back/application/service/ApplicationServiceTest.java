@@ -24,8 +24,10 @@ class ApplicationServiceTest {
     private final StudentRepository students = mock(StudentRepository.class);
     private final OpportunityRepository opportunities = mock(OpportunityRepository.class);
     private final ApplicationMapper mapper = mock(ApplicationMapper.class);
+    private final com.example.portal_oportunidades_back.profile.repository.ProfessionalExperienceRepository experiences =
+            mock(com.example.portal_oportunidades_back.profile.repository.ProfessionalExperienceRepository.class);
     private final ApplicationService service = new ApplicationService(applications, students, opportunities, mapper,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+            Clock.fixed(NOW, ZoneOffset.UTC), experiences);
     private final Student student = mock(Student.class);
     private Opportunity opportunity;
 
@@ -34,6 +36,7 @@ class ApplicationServiceTest {
         opportunity = draft(1L);
         opportunity.publish(NOW);
         when(students.findById(2L)).thenReturn(Optional.of(student));
+        when(student.getId()).thenReturn(2L);
         when(students.existsById(2L)).thenReturn(true);
         when(opportunities.findByIdForApplication(1L)).thenReturn(Optional.of(opportunity));
     }
@@ -124,6 +127,8 @@ class ApplicationServiceTest {
         when(applications.findAllByOpportunityIdAndStatus(eq(1L), eq(ApplicationStatus.SUBMITTED), any()))
                 .thenAnswer(call -> new PageImpl<>(List.of(application), call.getArgument(2), 1));
         assertThat(service.listCandidates(7L, 1L, ApplicationStatus.SUBMITTED, 0, 20).items()).hasSize(1);
+        verify(experiences).findAllByStudentIdInOrderByStartDateDescIdAsc(List.of(2L));
+        verify(mapper).toResponseWithExperiences(application, List.of());
         when(applications.findByIdAndOpportunityId(10L, 1L)).thenReturn(Optional.of(application));
         service.updateStatus(7L, 1L, 10L, ApplicationStatus.APPROVED);
         assertThat(application.getStatus()).isEqualTo(ApplicationStatus.APPROVED);
@@ -142,6 +147,14 @@ class ApplicationServiceTest {
         when(opportunity.getRecruiter().isAuthorized()).thenReturn(false);
         assertThatThrownBy(() -> service.updateStatus(7L, 1L, 10L, ApplicationStatus.UNDER_REVIEW))
                 .isInstanceOf(ForbiddenOperationException.class);
-        verifyNoInteractions(applications);
+        verifyNoInteractions(applications, experiences);
     }
+    @Test
+    void emptyCandidatePageDoesNotLoadExperiences() {
+        when(opportunities.findByIdAndDeletedAtIsNull(1L)).thenReturn(Optional.of(opportunity));
+        when(applications.findAllByOpportunityId(eq(1L), any())).thenReturn(Page.empty(PageRequest.of(0, 20)));
+        assertThat(service.listCandidates(7L, 1L, null, 0, 20).items()).isEmpty();
+        verifyNoInteractions(experiences);
+    }
+
 }

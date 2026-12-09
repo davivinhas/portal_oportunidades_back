@@ -1,11 +1,13 @@
 package com.example.portal_oportunidades_back.application.controller;
 
+import com.example.portal_oportunidades_back.application.dto.CandidateResponse;
+import com.example.portal_oportunidades_back.application.service.CandidateProfileService;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import com.example.portal_oportunidades_back.application.dto.ApplicationPageResponse;
 import com.example.portal_oportunidades_back.application.dto.ApplicationResponse;
-import com.example.portal_oportunidades_back.application.dto.ApplicationStatusRequest;
 import com.example.portal_oportunidades_back.application.service.ApplicationService;
 import com.example.portal_oportunidades_back.application.service.ApplicationSelectionService;
-import com.example.portal_oportunidades_back.application.dto.SelectionStageRequest;
 import com.example.portal_oportunidades_back.opportunity.entity.ApplicationStatus;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -22,9 +24,20 @@ import org.springframework.web.bind.annotation.*;
 public class RecruiterApplicationController {
     private final ApplicationService service;
     private final ApplicationSelectionService selection;
+    private final CandidateProfileService candidates;
 
-    public RecruiterApplicationController(ApplicationService service, ApplicationSelectionService selection) {
-        this.service = service; this.selection = selection;
+    public RecruiterApplicationController(ApplicationService service, ApplicationSelectionService selection,
+            CandidateProfileService candidates) {
+        this.service = service; this.selection = selection; this.candidates = candidates;
+    }
+
+    @GetMapping("/{applicationId}/candidate")
+    @Operation(summary = "Get the candidate of an owned opportunity's application",
+            description = "Requires the authenticated, authorized recruiter who owns the opportunity. Excludes registration number and phone.")
+    public ResponseEntity<CandidateResponse> candidate(
+            @PathVariable Long recruiterId, @PathVariable Long opportunityId, @PathVariable Long applicationId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(candidates.getCandidate(recruiterId, opportunityId, applicationId));
     }
 
     @GetMapping("/{applicationId}/status-history")
@@ -32,21 +45,6 @@ public class RecruiterApplicationController {
     public java.util.List<com.example.portal_oportunidades_back.application.dto.ApplicationStatusHistoryResponse> history(
             @PathVariable Long recruiterId, @PathVariable Long opportunityId, @PathVariable Long applicationId) {
         return selection.history(recruiterId, opportunityId, applicationId);
-    }
-
-    @GetMapping("/{applicationId}/stages")
-    @Operation(summary = "List configured selection stages for an application")
-    public java.util.List<com.example.portal_oportunidades_back.application.dto.SelectionStageResponse> stages(
-            @PathVariable Long recruiterId, @PathVariable Long opportunityId, @PathVariable Long applicationId) {
-        return selection.listStages(recruiterId, opportunityId, applicationId);
-    }
-
-    @PutMapping("/{applicationId}/stages")
-    @Operation(summary = "Replace the configured selection stages for an application")
-    public java.util.List<com.example.portal_oportunidades_back.application.dto.SelectionStageResponse> configureStages(
-            @PathVariable Long recruiterId, @PathVariable Long opportunityId, @PathVariable Long applicationId,
-            @Valid @RequestBody java.util.List<@Valid SelectionStageRequest> request) {
-        return selection.configureStages(recruiterId, opportunityId, applicationId, request);
     }
 
     @GetMapping
@@ -58,11 +56,4 @@ public class RecruiterApplicationController {
         return service.listCandidates(recruiterId, opportunityId, status, page, size);
     }
 
-    @PatchMapping("/{applicationId}/status")
-    @Operation(summary = "Update an application's current status",
-            description = "Requires an authorized owner. Final statuses cannot change; cancellation belongs to the student.")
-    public ApplicationResponse updateStatus(@PathVariable Long recruiterId, @PathVariable Long opportunityId,
-            @PathVariable Long applicationId, @Valid @RequestBody ApplicationStatusRequest request) {
-        return service.updateStatus(recruiterId, opportunityId, applicationId, request.status());
-    }
 }

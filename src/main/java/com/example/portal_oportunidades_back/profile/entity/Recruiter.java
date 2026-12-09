@@ -1,6 +1,7 @@
 package com.example.portal_oportunidades_back.profile.entity;
 
 import com.example.portal_oportunidades_back.auth.entity.User;
+import com.example.portal_oportunidades_back.exception.BadRequestException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -87,7 +88,7 @@ public class Recruiter {
     public Instant getUpdatedAt() { return updatedAt; }
 
     private static String requireText(String value, String field) {
-        if (value == null || value.isBlank()) throw new IllegalArgumentException(field + " must not be blank");
+        if (value == null || value.isBlank()) throw new BadRequestException(field + " must not be blank");
         return value.trim();
     }
 
@@ -98,7 +99,7 @@ public class Recruiter {
 
     private static String optionalText(String value, int max, String field) {
         if (value == null || value.isBlank()) return null;
-        if (value.trim().length() > max) throw new IllegalArgumentException(field + " exceeds " + max + " characters");
+        if (value.trim().length() > max) throw new BadRequestException(field + " exceeds " + max + " characters");
         return value.trim();
     }
 }

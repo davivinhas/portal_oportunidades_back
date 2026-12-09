@@ -14,6 +14,10 @@ import com.example.portal_oportunidades_back.exception.BusinessException;
 @Table(schema = "oportunidades", name = "candidatura", uniqueConstraints =
         @UniqueConstraint(name = "uk_application_student_opportunity", columnNames = {"aluno_id", "oportunidade_id"}))
 public class Application {
+    @Enumerated(EnumType.STRING)
+    @Column(name = "selection_stage", nullable = false, length = 20)
+    private SelectionStage selectionStage = SelectionStage.REVIEW;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
@@ -51,6 +55,7 @@ public class Application {
             throw new BusinessException("Invalid application status transition");
         ApplicationStatus previous = status;
         status = next;
+        if (isTerminal()) selectionStage = SelectionStage.FINALIZED;
         statusHistory.add(new ApplicationStatusHistory(this, previous, next));
     }
 
@@ -59,8 +64,22 @@ public class Application {
         if (isTerminal()) throw new BusinessException("Finalized applications cannot be cancelled");
         ApplicationStatus previous = status;
         status = ApplicationStatus.CANCELLED;
+        selectionStage = SelectionStage.FINALIZED;
         statusHistory.add(new ApplicationStatusHistory(this, previous, status));
     }
+
+    public void advanceToInterview() {
+        if (isTerminal() || selectionStage != SelectionStage.REVIEW)
+            throw new BusinessException("Only active applications in review can advance to interview");
+        updateStatus(ApplicationStatus.UNDER_REVIEW);
+        selectionStage = SelectionStage.INTERVIEW;
+    }
+
+    public boolean isActiveIn(SelectionStage stage) {
+        return !isTerminal() && selectionStage == stage;
+    }
+
+    public SelectionStage getSelectionStage() { return selectionStage; }
 
     private boolean isTerminal() {
         return status == ApplicationStatus.APPROVED || status == ApplicationStatus.REJECTED

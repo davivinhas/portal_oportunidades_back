@@ -39,3 +39,7 @@ docker compose run --build --rm -it -e SPRING_DOCKER_COMPOSE_ENABLED=false app b
 ```
 
 This starts Spring without an HTTP server or published application port. Compose waits for the database and Redis dependencies, checks that the email is unused, hashes the password with the application's BCrypt `PasswordEncoder`, inserts the administrator relationship in the same transaction, prints the new user ID, and exits. An interactive terminal is required. `--build` ensures the one-off container contains the current application code.
+
+Recruiter registration and profile updates require a non-blank organization name for
+all types except `PROFESSOR`, including custom catalog types. Invalid requests return
+HTTP 400 with a validation message; professors may omit the organization name.

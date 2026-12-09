@@ -7,6 +7,12 @@ import org.springframework.data.domain.*;
 import org.springframework.data.jpa.repository.*;
 
 public interface ApplicationRepository extends JpaRepository<Application, Long> {
+    @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Application a where a.opportunity.id = :opportunityId order by a.id")
+    java.util.List<Application> findAllForSelection(Long opportunityId);
+
+    java.util.List<Application> findAllByOpportunityIdOrderByIdAsc(Long opportunityId);
+
     boolean existsByStudentIdAndOpportunityId(Long studentId, Long opportunityId);
     boolean existsByIdAndOpportunityId(Long id, Long opportunityId);
 
