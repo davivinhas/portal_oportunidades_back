@@ -1,0 +1,35 @@
+databaseChangeLog:
+  - changeSet:
+      id: 20261210-in-app-notifications
+      author: codex
+      changes:
+        - sql:
+            sql: |
+              ALTER TABLE oportunidades.notificacao
+                ALTER COLUMN mensagem TYPE text,
+                ADD COLUMN event_key varchar(180),
+                ADD COLUMN kind varchar(40),
+                ADD COLUMN opportunity_id bigint REFERENCES oportunidades.oportunidade(id) ON DELETE SET NULL,
+                ADD COLUMN application_id bigint REFERENCES oportunidades.candidatura(id) ON DELETE SET NULL,
+                ADD CONSTRAINT uk_notification_user_event UNIQUE (usuario_id, event_key);
+              CREATE INDEX idx_notification_user_sent ON oportunidades.notificacao (usuario_id, data_envio DESC, id DESC);
+              CREATE INDEX idx_notification_unread ON oportunidades.notificacao (usuario_id) WHERE lida = false;
+              CREATE INDEX idx_notification_opportunity ON oportunidades.notificacao (opportunity_id);
+              CREATE INDEX idx_notification_application ON oportunidades.notificacao (application_id);
+      rollback:
+        - sql:
+            splitStatements: false
+            sql: |
+              DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM oportunidades.notificacao WHERE event_key IS NOT NULL OR length(mensagem) > 255) THEN
+                  RAISE EXCEPTION 'Rollback blocked: in-app notifications exist; preserve or export them first';
+                END IF;
+              END $$;
+              DROP INDEX oportunidades.idx_notification_user_sent;
+              DROP INDEX oportunidades.idx_notification_unread;
+              DROP INDEX oportunidades.idx_notification_opportunity;
+              DROP INDEX oportunidades.idx_notification_application;
+              ALTER TABLE oportunidades.notificacao
+                DROP CONSTRAINT uk_notification_user_event,
+                DROP COLUMN event_key, DROP COLUMN kind, DROP COLUMN opportunity_id, DROP COLUMN application_id,
+                ALTER COLUMN mensagem TYPE varchar(255);

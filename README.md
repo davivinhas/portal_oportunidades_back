@@ -27,3 +27,14 @@ O comando valida se o e-mail já está cadastrado, armazena a senha usando o mes
 - [Autenticação e sessões](docs/authentication.md)
 - [Guia de migrations](docs/migrations.md)
 - [CRUD de oportunidades](docs/opportunity-crud-guide.md)
+
+- [Candidate filters and in-app notifications](docs/candidate-filters-and-notifications.md)
+
+## Verification
+
+```sh
+./mvnw test
+./mvnw verify -Pintegration-tests
+```
+
+Integration tests require Docker and use disposable PostgreSQL containers.

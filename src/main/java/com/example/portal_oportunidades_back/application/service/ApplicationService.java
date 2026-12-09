@@ -96,12 +96,22 @@ public class ApplicationService {
 
     public ApplicationPageResponse listCandidates(Long recruiterId, Long opportunityId,
             ApplicationStatus status, int page, int size) {
+        return listCandidates(recruiterId, opportunityId, status, null, null, null, null, page, size);
+    }
+
+    public ApplicationPageResponse listCandidates(Long recruiterId, Long opportunityId,
+            ApplicationStatus status, String name, String course, Integer semesterFrom, Integer semesterTo,
+            int page, int size) {
+        var filter = new com.example.portal_oportunidades_back.application.query.CandidateFilter(
+                name, course, semesterFrom, semesterTo);
         if (page < 0 || size < 1 || size > 100)
             throw new BadRequestException("Page must be non-negative and size must be between 1 and 100");
         ensureRecruiterCanManage(recruiterId, opportunityId);
         var pageable = PageRequest.of(page, size, Sort.by(Sort.Order.desc("appliedAt"), Sort.Order.desc("id")));
-        Page<Application> result = status == null ? applications.findAllByOpportunityId(opportunityId, pageable)
-                : applications.findAllByOpportunityIdAndStatus(opportunityId, status, pageable);
+        Page<Application> result = filter.isEmpty()
+                ? (status == null ? applications.findAllByOpportunityId(opportunityId, pageable)
+                    : applications.findAllByOpportunityIdAndStatus(opportunityId, status, pageable))
+                : applications.findAll(filter.specification(opportunityId, status), pageable);
         List<Long> studentIds = result.getContent().stream().map(item -> item.getStudent().getId()).distinct().toList();
         Map<Long, List<ProfessionalExperience>> byStudent = studentIds.isEmpty() ? Map.of()
                 : experiences.findAllByStudentIdInOrderByStartDateDescIdAsc(studentIds).stream()
